@@ -1,0 +1,159 @@
+#include "algorithms/rrt.h"
+#include "algorithms/rrt_star.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char *read_standard_input(void) {
+    size_t length = 0, capacity = 4096;
+    char *input = malloc(capacity);
+    char buffer[1024];
+    if (input == NULL) return NULL;
+    while (fgets(buffer, sizeof(buffer), stdin) != NULL) {
+        size_t buffer_length = strlen(buffer);
+        if (length + buffer_length + 1 > capacity) {
+            capacity = (length + buffer_length + 1) * 2;
+            char *resized_input = realloc(input, capacity);
+            if (resized_input == NULL) { free(input); return NULL; }
+            input = resized_input;
+        }
+        memcpy(input + length, buffer, buffer_length);
+        length += buffer_length;
+    }
+    input[length] = '\0';
+    return input;
+}
+
+static int parse_float(const char *json, const char *key, float *value) {
+    const char *key_position = strstr(json, key);
+    const char *colon = key_position == NULL ? NULL : strchr(key_position, ':');
+    return colon != NULL && sscanf(colon + 1, "%f", value) == 1;
+}
+
+static int parse_unsigned(const char *json, const char *key, unsigned int *value) {
+    const char *key_position = strstr(json, key);
+    const char *colon = key_position == NULL ? NULL : strchr(key_position, ':');
+    return colon != NULL && sscanf(colon + 1, "%u", value) == 1;
+}
+
+static int parse_pair(const char *json, const char *key, float *x, float *y) {
+    const char *key_position = strstr(json, key);
+    const char *bracket = key_position == NULL ? NULL : strchr(key_position, '[');
+    return bracket != NULL && sscanf(bracket + 1, "%f,%f", x, y) == 2;
+}
+
+static Obstacle *parse_obstacles(const char *json, size_t *obstacle_count) {
+    const char *cursor = json;
+    Obstacle *obstacles = NULL;
+    *obstacle_count = 0;
+
+    while ((cursor = strstr(cursor, "\"radius\"")) != NULL) {
+        const char *object_start = cursor;
+        while (object_start > json && *object_start != '{') object_start--;
+
+        Obstacle obstacle = {0};
+        if (parse_float(object_start, "\"x\"", &obstacle.x) &&
+            parse_float(object_start, "\"y\"", &obstacle.y) &&
+            parse_float(object_start, "\"radius\"", &obstacle.radius) &&
+            obstacle.radius >= 0.0f) {
+            obstacle.type = OBSTACLE_CIRCLE;
+            Obstacle *resized_obstacles = realloc(obstacles,
+                                                 (*obstacle_count + 1) * sizeof(*obstacles));
+            if (resized_obstacles == NULL) { free(obstacles); return NULL; }
+            obstacles = resized_obstacles;
+            obstacles[*obstacle_count] = obstacle;
+            (*obstacle_count)++;
+        }
+        cursor += strlen("\"radius\"");
+    }
+
+    cursor = json;
+    while ((cursor = strstr(cursor, "\"type\":\"rectangle\"")) != NULL) {
+        Obstacle rectangle = {0};
+        rectangle.type = OBSTACLE_RECTANGLE;
+        if (parse_float(cursor, "\"x\"", &rectangle.x) &&
+            parse_float(cursor, "\"y\"", &rectangle.y) &&
+            parse_float(cursor, "\"width\"", &rectangle.width) &&
+            parse_float(cursor, "\"height\"", &rectangle.height) &&
+            rectangle.width > 0.0f && rectangle.height > 0.0f) {
+            Obstacle *resized_obstacles = realloc(obstacles,
+                                                   (*obstacle_count + 1) * sizeof(*obstacles));
+            if (resized_obstacles == NULL) { free(obstacles); return NULL; }
+            obstacles = resized_obstacles;
+            obstacles[*obstacle_count] = rectangle;
+            (*obstacle_count)++;
+        }
+        cursor += strlen("\"type\":\"rectangle\"");
+    }
+
+    return obstacles;
+}
+
+static void write_events(const PlannerResult *result) {
+    printf(",\"events\":[");
+    for (size_t index = 0; index < result->event_count; index++) {
+        const PlannerEvent *event = &result->events[index];
+        const char *names[] = {"NODE_INSERTED", "EDGE_REJECTED", "NODE_REWIRED", "GOAL_CONNECTED", "SIMULATION_COMPLETED"};
+        printf("%s{\"type\":\"%s\",\"iteration\":%zu,\"node_id\":%d,\"parent_id\":%d,\"old_parent_id\":%d,\"x\":%.3f,\"y\":%.3f,\"cost\":%.3f}",
+               index == 0 ? "" : ",", names[event->type], event->iteration, event->node_id,
+               event->parent_id, event->previous_parent_id, event->x, event->y, event->cost);
+    }
+    printf("]");
+}
+
+static void write_result(const PlannerResult *result) {
+    printf("{\"success\":%s,\"iterations\":%zu,\"runtime_ms\":%.3f,",
+           result->success ? "true" : "false", result->iterations, result->elapsed_ms);
+    printf("\"node_count\":%zu,\"path_length\":",
+           result->tree == NULL ? 0 : result->tree->count);
+    if (result->success) printf("%.3f", result->goal_node->cost); else printf("null");
+    printf(",\"nodes\":[");
+    if (result->tree != NULL) {
+        for (size_t index = 0; index < result->tree->count; index++) {
+            Node *node = result->tree->nodes[index];
+            printf("%s{\"id\":%d,\"x\":%.3f,\"y\":%.3f,\"parent_id\":",
+                   index == 0 ? "" : ",", node->id, node->x, node->y);
+            if (node->parent == NULL) printf("null"); else printf("%d", node->parent->id);
+            printf("}");
+        }
+    }
+    printf("],\"path_node_ids\":[");
+    if (result->success) {
+        size_t path_length;
+        Node **path = extract_path(result->goal_node, &path_length);
+        for (size_t index = 0; path != NULL && index < path_length; index++) {
+            printf("%s%d", index == 0 ? "" : ",", path[index]->id);
+        }
+        free(path);
+    }
+    printf("]");
+    write_events(result);
+    printf("}" "\n");
+}
+
+int main(void) {
+    char *input = read_standard_input();
+    PlannerConfig config = {0};
+    unsigned int iterations, seed;
+    if (input == NULL) return 2;
+    int is_rrt_star = strstr(input, "\"rrt_star\"") != NULL;
+    int valid = parse_float(input, "\"width\"", &config.width) &&
+                parse_float(input, "\"height\"", &config.height) &&
+                parse_pair(input, "\"start\"", &config.start_x, &config.start_y) &&
+                parse_pair(input, "\"goal\"", &config.goal_x, &config.goal_y) &&
+                parse_float(input, "\"step_size\"", &config.step_size) &&
+                parse_float(input, "\"goal_threshold\"", &config.goal_threshold) &&
+                parse_unsigned(input, "\"max_iterations\"", &iterations) &&
+                parse_unsigned(input, "\"seed\"", &seed);
+    if (!valid) { free(input); fprintf(stderr, "invalid input\n"); return 2; }
+    config.max_iterations = iterations;
+    config.seed = seed;
+    config.obstacles = parse_obstacles(input, &config.obstacle_count);
+    free(input);
+    if (config.obstacle_count > 0 && config.obstacles == NULL) return 2;
+    PlannerResult result = is_rrt_star ? run_rrt_star(&config) : run_rrt(&config);
+    write_result(&result);
+    free((void *)config.obstacles);
+    free_planner_result(&result);
+    return 0;
+}

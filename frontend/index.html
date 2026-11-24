@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RRT Path Planning Lab</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Path Planning Lab</h1>
+    <div class="segmented" aria-label="Algorithm">
+      <button class="active" data-algorithm="rrt">RRT</button>
+      <button data-algorithm="rrt_star">RRT*</button>
+    </div>
+  </header>
+  <main>
+    <aside class="panel">
+      <h2>Workspace</h2>
+      <div class="tools">
+        <button class="active" data-tool="select">Select</button>
+        <button data-tool="circle">Circle</button>
+        <button data-tool="rectangle">Rectangle</button>
+        <button id="clear">Clear obstacles</button>
+      </div>
+      <h2>Parameters</h2>
+      <label>Step size <input id="step" type="number" value="18" min="1"></label>
+      <label>Goal threshold <input id="threshold" type="number" value="22" min="0"></label>
+      <label>Iteration limit <input id="iterations" type="number" value="3000" min="1" max="20000"></label>
+      <label>Random seed <input id="seed" type="number" value="42" min="0"></label>
+      <button class="primary" id="run">Run planner</button>
+    </aside>
+    <section class="workspace">
+      <div class="legend">Start · Goal · Muted tree · Brass active edge · Sage final path</div>
+      <canvas id="canvas" width="800" height="600" tabindex="0" aria-label="Planning workspace"></canvas>
+      <div class="playback">
+        <button id="play">Play</button>
+        <button id="step-forward">Step</button>
+        <button id="restart">Restart</button>
+        <label>Mode <select id="mode"><option value="adaptive">Adaptive</option><option value="step">Step-by-step</option><option value="fast">Fast</option><option value="instant">Instant</option></select></label>
+        <label>Speed <select id="speed"><option value="slow">Slow</option><option value="normal" selected>Normal</option><option value="fast">Fast</option><option value="instant">Instant</option></select></label>
+      </div>
+      <p id="message" aria-live="polite">Add a circle or rectangle, then run the planner.</p>
+    </section>
+    <aside class="panel results">
+      <h2>Run results</h2>
+      <dl><dt>Status</dt><dd id="status">—</dd><dt>Runtime</dt><dd id="runtime">—</dd><dt>Iterations</dt><dd id="result-iterations">—</dd><dt>Tree nodes</dt><dd id="nodes">—</dd><dt>Path cost</dt><dd id="cost">—</dd></dl>
+    </aside>
+  </main>
+  <script src="script.js"></script>
+</body>
+</html>

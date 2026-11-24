@@ -1,0 +1,8 @@
+#include "collision.h"
+#include <math.h>
+#define EPSILON 0.0001f
+int in_bounds(float x,float y,float width,float height){return x>=0&&y>=0&&x<=width&&y<=height;}
+static int in_rectangle(float x,float y,const Obstacle*o){return x>=o->x-EPSILON&&x<=o->x+o->width+EPSILON&&y>=o->y-EPSILON&&y<=o->y+o->height+EPSILON;}
+int point_collision(float x,float y,const Obstacle*obstacles,size_t count){for(size_t i=0;i<count;i++){const Obstacle*o=&obstacles[i];if(o->type==OBSTACLE_CIRCLE&&hypotf(x-o->x,y-o->y)<=o->radius+EPSILON)return 1;if(o->type==OBSTACLE_RECTANGLE&&in_rectangle(x,y,o))return 1;}return 0;}
+static int rectangle_hit(float x1,float y1,float x2,float y2,const Obstacle*o){float start[2]={x1,y1},delta[2]={x2-x1,y2-y1},minimum[2]={o->x,o->y},maximum[2]={o->x+o->width,o->y+o->height};float entry=0,exit=1;for(int axis=0;axis<2;axis++){if(fabsf(delta[axis])<EPSILON){if(start[axis]<minimum[axis]||start[axis]>maximum[axis])return 0;continue;}float a=(minimum[axis]-start[axis])/delta[axis],b=(maximum[axis]-start[axis])/delta[axis];if(a>b){float temp=a;a=b;b=temp;}if(a>entry)entry=a;if(b<exit)exit=b;if(entry>exit)return 0;}return 1;}
+int edge_collision(float x1,float y1,float x2,float y2,const Obstacle*obstacles,size_t count){float dx=x2-x1,dy=y2-y1,length_squared=dx*dx+dy*dy;for(size_t i=0;i<count;i++){const Obstacle*o=&obstacles[i];if(o->type==OBSTACLE_RECTANGLE&&rectangle_hit(x1,y1,x2,y2,o))return 1;if(o->type==OBSTACLE_CIRCLE){float projection=length_squared==0?0:((o->x-x1)*dx+(o->y-y1)*dy)/length_squared;if(projection<0)projection=0;if(projection>1)projection=1;float nearest_x=x1+projection*dx,nearest_y=y1+projection*dy;if(hypotf(nearest_x-o->x,nearest_y-o->y)<=o->radius+EPSILON)return 1;}}return 0;}
