@@ -42,50 +42,50 @@ static int parse_pair(const char *json, const char *key, float *x, float *y) {
     return bracket != NULL && sscanf(bracket + 1, "%f,%f", x, y) == 2;
 }
 
-static Obstacle *parse_obstacles(const char *json, size_t *obstacle_count) {
-    const char *cursor = json;
+static Obstacle *parse_obstacles(const char *json, size_t *count) {
+    const char *cursor = strstr(json, "\"obstacles\"");
     Obstacle *obstacles = NULL;
-    *obstacle_count = 0;
-
-    while ((cursor = strstr(cursor, "\"radius\"")) != NULL) {
-        const char *object_start = cursor;
-        while (object_start > json && *object_start != '{') object_start--;
-
+    *count = 0;
+    if (!cursor) return NULL;
+    while ((cursor = strchr(cursor, '{')) != NULL) {
+        const char *end = strchr(cursor, '}');
+        if (!end) break;
+        size_t length = (size_t)(end - cursor + 1);
+        char *object = calloc(length + 1, 1);
+        if (!object) { free(obstacles); *count = 1; return NULL; }
+        memcpy(object, cursor, length);
         Obstacle obstacle = {0};
-        if (parse_float(object_start, "\"x\"", &obstacle.x) &&
-            parse_float(object_start, "\"y\"", &obstacle.y) &&
-            parse_float(object_start, "\"radius\"", &obstacle.radius) &&
-            obstacle.radius >= 0.0f) {
-            obstacle.type = OBSTACLE_CIRCLE;
-            Obstacle *resized_obstacles = realloc(obstacles,
-                                                 (*obstacle_count + 1) * sizeof(*obstacles));
-            if (resized_obstacles == NULL) { free(obstacles); return NULL; }
-            obstacles = resized_obstacles;
-            obstacles[*obstacle_count] = obstacle;
-            (*obstacle_count)++;
+        if (strstr(object, "\"polygon\"") || strstr(object, "\"triangle\"")) {
+            obstacle.type = OBSTACLE_POLYGON;
+            const char *vertex = strstr(object, "\"vertices\"");
+            if (vertex) vertex = strchr(vertex, '[');
+            while (vertex && (vertex = strchr(vertex + 1, '[')) != NULL &&
+                   obstacle.vertex_count < 64) {
+                if (sscanf(vertex + 1, "%f , %f",
+                           &obstacle.vertices[obstacle.vertex_count][0],
+                           &obstacle.vertices[obstacle.vertex_count][1]) != 2) break;
+                obstacle.vertex_count++;
+            }
+        } else {
+            parse_float(object, "\"x\"", &obstacle.x);
+            parse_float(object, "\"y\"", &obstacle.y);
+            if (strstr(object, "\"radius\"")) {
+                obstacle.type = OBSTACLE_CIRCLE;
+                parse_float(object, "\"radius\"", &obstacle.radius);
+            } else {
+                obstacle.type = OBSTACLE_RECTANGLE;
+                parse_float(object, "\"width\"", &obstacle.width);
+                parse_float(object, "\"height\"", &obstacle.height);
+                parse_float(object, "\"rotation\"", &obstacle.rotation);
+            }
         }
-        cursor += strlen("\"radius\"");
+        free(object);
+        Obstacle *resized = realloc(obstacles, (*count + 1) * sizeof(*obstacles));
+        if (!resized) { free(obstacles); *count = 1; return NULL; }
+        obstacles = resized;
+        obstacles[(*count)++] = obstacle;
+        cursor = end + 1;
     }
-
-    cursor = json;
-    while ((cursor = strstr(cursor, "\"type\":\"rectangle\"")) != NULL) {
-        Obstacle rectangle = {0};
-        rectangle.type = OBSTACLE_RECTANGLE;
-        if (parse_float(cursor, "\"x\"", &rectangle.x) &&
-            parse_float(cursor, "\"y\"", &rectangle.y) &&
-            parse_float(cursor, "\"width\"", &rectangle.width) &&
-            parse_float(cursor, "\"height\"", &rectangle.height) &&
-            rectangle.width > 0.0f && rectangle.height > 0.0f) {
-            Obstacle *resized_obstacles = realloc(obstacles,
-                                                   (*obstacle_count + 1) * sizeof(*obstacles));
-            if (resized_obstacles == NULL) { free(obstacles); return NULL; }
-            obstacles = resized_obstacles;
-            obstacles[*obstacle_count] = rectangle;
-            (*obstacle_count)++;
-        }
-        cursor += strlen("\"type\":\"rectangle\"");
-    }
-
     return obstacles;
 }
 
@@ -146,11 +146,22 @@ int main(void) {
                 parse_unsigned(input, "\"max_iterations\"", &iterations) &&
                 parse_unsigned(input, "\"seed\"", &seed);
     if (!valid) { free(input); fprintf(stderr, "invalid input\n"); return 2; }
+    parse_float(input, "\"clearance\"", &config.clearance);
     config.max_iterations = iterations;
     config.seed = seed;
     config.obstacles = parse_obstacles(input, &config.obstacle_count);
+    if (config.obstacle_count > 0 && config.obstacles == NULL) { free(input); return 2; }
+    if (strstr(input, "\"validate_edge\"")) {
+        float ax, ay, bx, by;
+        int clear = validate_config(&config) && parse_pair(input, "\"edge_start\"", &ax, &ay) &&
+                    parse_pair(input, "\"edge_end\"", &bx, &by) &&
+                    planner_edge_clear(&config, ax, ay, bx, by);
+        printf("{\"valid\":%s}\n", clear ? "true" : "false");
+        free((void *)config.obstacles);
+        free(input);
+        return 0;
+    }
     free(input);
-    if (config.obstacle_count > 0 && config.obstacles == NULL) return 2;
     PlannerResult result = is_rrt_star ? run_rrt_star(&config) : run_rrt(&config);
     write_result(&result);
     free((void *)config.obstacles);

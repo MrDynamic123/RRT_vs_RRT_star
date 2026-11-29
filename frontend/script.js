@@ -84,29 +84,38 @@ function drawGrid() {
   }
 }
 
+function obstacleOutline(obstacle) {
+  context.beginPath();
+  if (obstacle.type === 'rectangle') {
+    context.rect(-obstacle.width / 2, -obstacle.height / 2, obstacle.width, obstacle.height);
+  } else if (obstacle.vertices) {
+    obstacle.vertices.forEach(([x, y], index) => {
+      if (index === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    });
+    context.closePath();
+  } else {
+    context.arc(obstacle.x, obstacle.y, obstacle.radius, 0, Math.PI * 2);
+  }
+}
+
 function drawObstacles() {
-  context.fillStyle = '#63758A';
-
   for (const obstacle of state.obstacles) {
+    context.save();
     if (obstacle.type === 'rectangle') {
-      context.fillRect(
-        obstacle.x,
-        obstacle.y,
-        obstacle.width,
-        obstacle.height
-      );
-      continue;
+      context.translate(obstacle.x + obstacle.width / 2, obstacle.y + obstacle.height / 2);
+      context.rotate(obstacle.rotation || 0);
     }
-
-    context.beginPath();
-    context.arc(
-      obstacle.x,
-      obstacle.y,
-      obstacle.radius,
-      0,
-      Math.PI * 2
-    );
+    obstacleOutline(obstacle);
+    if (document.querySelector('#show-clearance').checked && state.result?.clearance > 0) {
+      context.strokeStyle = 'rgba(166,107,91,0.22)';
+      context.lineWidth = state.result.clearance * 2;
+      context.lineJoin = 'round';
+      context.stroke();
+    }
+    context.fillStyle = '#63758A';
     context.fill();
+    context.restore();
   }
 }
 
@@ -180,6 +189,15 @@ function draw(now = performance.now()) {
 
   drawGrid();
   drawObstacles();
+  if (document.querySelector('#show-clearance').checked && state.result?.clearance > 0) {
+    const clearance = state.result.clearance;
+    context.save();
+    context.strokeStyle = '#A66B5B';
+    context.setLineDash([5, 5]);
+    context.lineWidth = 1;
+    context.strokeRect(clearance, clearance, canvas.width - 2 * clearance, canvas.height - 2 * clearance);
+    context.restore();
+  }
 
   const visibleNodesById = new Map(
     state.visible.map((node) => [node.id, node])
@@ -194,6 +212,7 @@ function draw(now = performance.now()) {
 }
 
 function invalidate() {
+  invalidateSimulation();
   state.playing = false;
   state.result = null;
   state.visible = [];
@@ -306,6 +325,21 @@ function animationFrame(now) {
 }
 
 function addObstacleAt(point) {
+  if (state.tool === 'triangle' || state.tool === 'polygon') {
+    const offsets = state.tool === 'triangle'
+      ? [[0, -40], [45, 40], [-45, 40]]
+      : [[-40, -40], [40, -40], [40, 0], [0, 0], [0, 40], [-40, 40]];
+    state.obstacles.push({
+      type: state.tool,
+      vertices: offsets.map(([x, y]) => {
+        const angle = Number(document.querySelector('#obstacle-rotation').value) * Math.PI / 180;
+        return [point.x + x * Math.cos(angle) - y * Math.sin(angle),
+                point.y + x * Math.sin(angle) + y * Math.cos(angle)];
+      })
+    });
+    invalidate();
+    return;
+  }
   if (state.tool === 'circle') {
     state.obstacles.push({
       type: 'circle',
@@ -323,7 +357,8 @@ function addObstacleAt(point) {
       x: point.x,
       y: point.y,
       width: 80,
-      height: 55
+      height: 55,
+      rotation: Number(document.querySelector('#obstacle-rotation').value) * Math.PI / 180
     });
     invalidate();
   }
@@ -403,7 +438,7 @@ controls.restart.onclick = () => {
     return;
   }
 
-  state.visible = [state.result.nodes[0]];
+  state.visible = state.result.nodes.length ? [state.result.nodes[0]] : [];
   state.eventIndex = 0;
   state.highlight = null;
   draw();
@@ -422,6 +457,8 @@ controls.step.onclick = () => {
 function plannerPayload() {
   return {
     algorithm: state.algorithm,
+    planning_mode: document.querySelector('#planning-mode').value,
+    safety_margin: Number(document.querySelector('#safety-margin').value),
     width: 800,
     height: 600,
     start: [state.start.x, state.start.y],
@@ -443,6 +480,8 @@ function displayMetrics(result) {
 }
 
 controls.run.onclick = async () => {
+  invalidate();
+  const revision = environmentRevision;
   try {
     const response = await fetch('/api/plan', {
       method: 'POST',
@@ -457,11 +496,13 @@ controls.run.onclick = async () => {
       throw Error(result.error);
     }
 
+    if (revision !== environmentRevision) return;
     state.result = result;
-    state.visible = [result.nodes[0]];
+    state.visible = result.nodes.length ? [result.nodes[0]] : [];
     state.eventIndex = 0;
     state.highlight = null;
 
+    updateSimulationControls();
     displayMetrics(result);
     controls.message.textContent = 'C event log ready. Press Play.';
     draw();
@@ -470,4 +511,109 @@ controls.run.onclick = async () => {
   }
 };
 
+
+
+let environmentRevision = 0;
+let simulationActive = false;
+let simulationEnabled = false;
+const launchButton = document.querySelector('#launch-simulation');
+const stopButton = document.querySelector('#stop-simulation');
+const exportButton = document.querySelector('#export-simulation');
+const simulationStatus = document.querySelector('#simulation-status');
+
+function updateSimulationControls() {
+  const valid = state.result?.success && state.result.environment?.planning_mode === 'physical';
+  launchButton.disabled = !valid || !simulationEnabled || simulationActive;
+  exportButton.disabled = !valid;
+  stopButton.disabled = !simulationActive;
+}
+
+async function simulationRequest(endpoint, payload) {
+  const response = await fetch('/api/simulation/' + endpoint, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload || {})
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+function simulationSnapshot() {
+  const nodes = new Map(state.result.nodes.map(node => [node.id, node]));
+  return {
+    environment: state.result.environment,
+    path: state.result.path_node_ids.map(id => [nodes.get(id).x, nodes.get(id).y])
+  };
+}
+
+function invalidateSimulation() {
+  environmentRevision += 1;
+  launchButton.disabled = true;
+  exportButton.disabled = true;
+  if (simulationActive) stopSimulation();
+}
+
+async function stopSimulation() {
+  try {
+    const data = await simulationRequest('stop');
+    simulationStatus.textContent = data.message;
+    simulationActive = false;
+    updateSimulationControls();
+  } catch (error) {
+    simulationStatus.textContent = error.message;
+  }
+}
+
+launchButton.onclick = async () => {
+  simulationActive = true;
+  updateSimulationControls();
+  try {
+    const data = await simulationRequest('launch', simulationSnapshot());
+    simulationStatus.textContent = data.message;
+  } catch (error) {
+    simulationActive = false;
+    simulationStatus.textContent = error.message;
+    updateSimulationControls();
+  }
+};
+stopButton.onclick = stopSimulation;
+exportButton.onclick = async () => {
+  try {
+    const data = await simulationRequest('export', simulationSnapshot());
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'rrt-simulation.json';
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    simulationStatus.textContent = error.message;
+  }
+};
+for (const id of ['planning-mode', 'safety-margin', 'step', 'threshold', 'iterations', 'seed']) {
+  document.querySelector('#' + id).addEventListener('change', invalidate);
+}
+document.querySelector('#show-clearance').onchange = () => draw();
+setInterval(async () => {
+  if (!simulationActive) return;
+  try {
+    const response = await fetch('/api/simulation/status');
+    const data = await response.json();
+    simulationStatus.textContent = data.message || data.error;
+    if (['failed', 'stopped', 'cancelled'].includes(data.state)) {
+      simulationActive = false;
+      updateSimulationControls();
+    }
+  } catch (error) {
+    simulationStatus.textContent = 'Simulation status unavailable. Use Stop to retry shutdown.';
+  }
+}, 1000);
+fetch('/api/simulation/config').then(response => response.json()).then(config => {
+  simulationEnabled = config.enabled;
+  document.querySelector('#robot-size').textContent =
+    'Rover radius ' + config.robot_radius.toFixed(3) + ' m plus safety margin.';
+  if (!simulationEnabled) simulationStatus.textContent = 'Export a physical path to run on your local ROS installation.';
+  updateSimulationControls();
+}).catch(error => { simulationStatus.textContent = error.message; });
 draw();

@@ -1,0 +1,16 @@
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: true
+    max_linear_velocity: 0.18
+    max_angular_velocity: 0.7
+    linear_gain: 1.0
+    angular_gain: 2.5
+    waypoint_tolerance: 0.008
+    goal_tolerance: 0.015
+    heading_tolerance: 0.04
+    control_frequency: 30.0
+    odometry_timeout: 1.0
+    navigation_timeout: 600.0
+    stall_timeout: 20.0
+    readiness_timeout: 30.0
+    max_odometry_divergence: 0.25

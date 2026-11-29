@@ -15,10 +15,10 @@ int main(void) {
     assert(steered_x == 3.0f);
     assert(steered_y == 0.0f);
 
-    Obstacle obstacle = {OBSTACLE_CIRCLE, 5, 0, 1, 0, 0};
+    Obstacle obstacle = {.type=OBSTACLE_CIRCLE, .x=5, .radius=1};
     assert(edge_collision(0, 0, 10, 0, &obstacle, 1));
 
-    Obstacle rectangle = {OBSTACLE_RECTANGLE, 4, 4, 0, 3, 3};
+    Obstacle rectangle = {.type=OBSTACLE_RECTANGLE, .x=4, .y=4, .width=3, .height=3};
     assert(edge_collision(0, 5, 10, 5, &rectangle, 1));
 
     Tree *tree = create_tree(0, 0);
@@ -32,7 +32,7 @@ int main(void) {
     free(path);
     free_tree(tree);
 
-    PlannerConfig config = {0, 0, 90, 90, 100, 100, 10, 16, 3000, 7, NULL, 0};
+    PlannerConfig config = {0, 0, 90, 90, 100, 100, 10, 16, 3000, 7, NULL, 0, 0};
     PlannerResult rrt_result = run_rrt(&config);
     PlannerResult rrt_star_result = run_rrt_star(&config);
     assert(rrt_result.success);

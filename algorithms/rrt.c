@@ -1,6 +1,7 @@
 #include "rrt.h"
 
 #include <stdlib.h>
+#include <math.h>
 #include <time.h>
 
 #include "geometry.h"
@@ -17,26 +18,39 @@ int append_event(PlannerResult *result, PlannerEvent event) {
     return 1;
 }
 
-int validate_config(const PlannerConfig *config) {
-    if (config == NULL || config->width <= 0.0f || config->height <= 0.0f ||
-        config->step_size <= 0.0f || config->goal_threshold < 0.0f ||
-        config->max_iterations == 0) return 0;
-
-    if (!in_bounds(config->start_x, config->start_y, config->width, config->height) ||
-        !in_bounds(config->goal_x, config->goal_y, config->width, config->height)) return 0;
-
-    return !point_collision(config->start_x, config->start_y,
-                            config->obstacles, config->obstacle_count) &&
-           !point_collision(config->goal_x, config->goal_y,
-                            config->obstacles, config->obstacle_count);
+int planner_edge_clear(const PlannerConfig *config, float x1, float y1,
+                       float x2, float y2) {
+    float radius = config->clearance;
+    return x1 >= radius && y1 >= radius &&
+           x2 >= radius && y2 >= radius &&
+           x1 <= config->width - radius && y1 <= config->height - radius &&
+           x2 <= config->width - radius && y2 <= config->height - radius &&
+           !clearance_collision(x1, y1, x2, y2, config->obstacles,
+                                config->obstacle_count, radius);
 }
 
-static int is_clear_edge(const PlannerConfig *config,
-                         float from_x, float from_y, float to_x, float to_y) {
-    return in_bounds(to_x, to_y, config->width, config->height) &&
-           !point_collision(to_x, to_y, config->obstacles, config->obstacle_count) &&
-           !edge_collision(from_x, from_y, to_x, to_y,
-                           config->obstacles, config->obstacle_count);
+int validate_config(const PlannerConfig *config) {
+    if (config == NULL || !isfinite(config->clearance) ||
+        config->clearance < 0 || config->width <= 0 || config->height <= 0 ||
+        config->step_size <= 0 || config->goal_threshold < 0 ||
+        config->max_iterations == 0) return 0;
+    for (size_t i = 0; i < config->obstacle_count; i++) {
+        const Obstacle *o = &config->obstacles[i];
+        if (!isfinite(o->x) || !isfinite(o->y) || !isfinite(o->rotation)) return 0;
+        if (o->type == OBSTACLE_CIRCLE && (!isfinite(o->radius) || o->radius < 0)) return 0;
+        if (o->type == OBSTACLE_RECTANGLE &&
+            (!isfinite(o->width) || !isfinite(o->height) || o->width <= 0 || o->height <= 0))
+            return 0;
+        if (o->type == OBSTACLE_POLYGON) {
+            if (o->vertex_count < 3 || o->vertex_count > 64) return 0;
+            for (size_t j = 0; j < o->vertex_count; j++)
+                if (!isfinite(o->vertices[j][0]) || !isfinite(o->vertices[j][1])) return 0;
+        }
+    }
+    return planner_edge_clear(config, config->start_x, config->start_y,
+                              config->start_x, config->start_y) &&
+           planner_edge_clear(config, config->goal_x, config->goal_y,
+                              config->goal_x, config->goal_y);
 }
 
 PlannerResult run_rrt(const PlannerConfig *config) {
@@ -61,7 +75,7 @@ PlannerResult run_rrt(const PlannerConfig *config) {
               config->step_size, &new_x, &new_y);
         result.iterations = iteration + 1;
 
-        if (!is_clear_edge(config, nearest->x, nearest->y, new_x, new_y)) {
+        if (!planner_edge_clear(config, nearest->x, nearest->y, new_x, new_y)) {
             append_event(&result, (PlannerEvent){EVENT_EDGE_REJECTED, iteration + 1, -1, nearest->id, -1, new_x, new_y, 0});
             continue;
         }
@@ -75,7 +89,7 @@ PlannerResult run_rrt(const PlannerConfig *config) {
 
         float goal_distance = distance(new_x, new_y, config->goal_x, config->goal_y);
         if (goal_distance > config->goal_threshold ||
-            !is_clear_edge(config, new_x, new_y, config->goal_x, config->goal_y)) continue;
+            !planner_edge_clear(config, new_x, new_y, config->goal_x, config->goal_y)) continue;
 
         Node *goal_node = create_node(config->goal_x, config->goal_y, new_node);
         if (goal_node != NULL && insert_node(result.tree, goal_node)) {

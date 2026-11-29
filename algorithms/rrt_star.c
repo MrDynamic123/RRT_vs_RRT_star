@@ -5,15 +5,6 @@
 
 #include "geometry.h"
 
-static int is_clear_edge(const PlannerConfig *config,
-                         float from_x, float from_y,
-                         float to_x, float to_y) {
-    return in_bounds(to_x, to_y, config->width, config->height) &&
-           !point_collision(to_x, to_y, config->obstacles, config->obstacle_count) &&
-           !edge_collision(from_x, from_y, to_x, to_y,
-                           config->obstacles, config->obstacle_count);
-}
-
 static int is_descendant_of(const Node *candidate, const Node *ancestor) {
     for (const Node *current = candidate;
          current != NULL;
@@ -64,7 +55,7 @@ PlannerResult run_rrt_star(const PlannerConfig *config) {
               config->step_size, &new_x, &new_y);
         result.iterations = iteration + 1;
 
-        if (!is_clear_edge(config, nearest->x, nearest->y, new_x, new_y)) {
+        if (!planner_edge_clear(config, nearest->x, nearest->y, new_x, new_y)) {
             record_event(&result, EVENT_EDGE_REJECTED, result.iterations,
                          -1, nearest->id, -1, new_x, new_y, 0.0f);
             continue;
@@ -77,7 +68,7 @@ PlannerResult run_rrt_star(const PlannerConfig *config) {
             float edge_length = distance(candidate->x, candidate->y, new_x, new_y);
             float candidate_cost = candidate->cost + edge_length;
             if (edge_length <= neighbor_radius && candidate_cost < best_cost &&
-                is_clear_edge(config, candidate->x, candidate->y, new_x, new_y)) {
+                planner_edge_clear(config, candidate->x, candidate->y, new_x, new_y)) {
                 best_parent = candidate;
                 best_cost = candidate_cost;
             }
@@ -102,7 +93,7 @@ PlannerResult run_rrt_star(const PlannerConfig *config) {
             if (nearby_node == best_parent || edge_length > neighbor_radius ||
                 rewired_cost >= nearby_node->cost ||
                 is_descendant_of(new_node, nearby_node) ||
-                !is_clear_edge(config, new_node->x, new_node->y,
+                !planner_edge_clear(config, new_node->x, new_node->y,
                                nearby_node->x, nearby_node->y)) continue;
 
             int previous_parent_id = nearby_node->parent->id;
@@ -116,7 +107,7 @@ PlannerResult run_rrt_star(const PlannerConfig *config) {
 
         float goal_distance = distance(new_x, new_y, config->goal_x, config->goal_y);
         if (goal_distance > config->goal_threshold ||
-            !is_clear_edge(config, new_x, new_y, config->goal_x, config->goal_y)) continue;
+            !planner_edge_clear(config, new_x, new_y, config->goal_x, config->goal_y)) continue;
 
         float goal_cost = new_node->cost + goal_distance;
         if (result.goal_node == NULL) {

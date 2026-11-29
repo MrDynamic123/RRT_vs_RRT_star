@@ -14,3 +14,8 @@ canvas { display:block; width:100%; height:auto; background:var(--ivory); border
 .playback { display:flex; flex-wrap:wrap; gap:8px; align-items:end; padding:10px 0; } .playback label { margin:0; }
 dl { display:grid; grid-template-columns:1fr auto; gap:10px; margin:0; } dt { color:var(--slate); } dd { margin:0; font-family:ui-monospace,monospace; }
 @media(max-width:850px) { main { grid-template-columns:1fr; } .workspace { order:-1; } }
+
+button:disabled { opacity: 0.5; cursor: default; }
+.results button { width: 100%; margin-bottom: 8px; }
+#simulation-status { line-height: 1.5; color: var(--slate); }
+.results h2:not(:first-child) { margin-top: 24px; }

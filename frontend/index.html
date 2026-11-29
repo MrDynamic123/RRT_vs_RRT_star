@@ -28,6 +28,12 @@
       <label>Goal threshold <input id="threshold" type="number" value="22" min="0"></label>
       <label>Iteration limit <input id="iterations" type="number" value="3000" min="1" max="20000"></label>
       <label>Random seed <input id="seed" type="number" value="42" min="0"></label>
+      <label>Planning mode <select id="planning-mode"><option value="point">Point robot</option><option value="physical">Physical rover</option></select></label>
+      <label>Safety margin (m) <input id="safety-margin" type="number" min="0.03" max="0.5" step="0.01" value="0.05"></label>
+      <label><input id="show-clearance" type="checkbox"> Show clearance boundaries</label>
+      <label>New shape rotation (degrees) <input id="obstacle-rotation" type="number" value="0" step="15"></label>
+      <button data-tool="triangle">Add triangle</button>
+      <button data-tool="polygon">Add concave polygon</button>
       <button class="primary" id="run">Run planner</button>
     </aside>
     <section class="workspace">
@@ -43,6 +49,12 @@
       <p id="message" aria-live="polite">Add a circle or rectangle, then run the planner.</p>
     </section>
     <aside class="panel results">
+      <h2>Robot simulation</h2>
+      <p id="robot-size"></p>
+      <button id="launch-simulation" disabled>Launch Gazebo Simulation</button>
+      <button id="stop-simulation" disabled>Stop simulation</button>
+      <button id="export-simulation" disabled>Export environment and path</button>
+      <p id="simulation-status" aria-live="polite">Generate a physical-rover path to begin.</p>
       <h2>Run results</h2>
       <dl><dt>Status</dt><dd id="status">—</dd><dt>Runtime</dt><dd id="runtime">—</dd><dt>Iterations</dt><dd id="result-iterations">—</dd><dt>Tree nodes</dt><dd id="nodes">—</dd><dt>Path cost</dt><dd id="cost">—</dd></dl>
     </aside>
